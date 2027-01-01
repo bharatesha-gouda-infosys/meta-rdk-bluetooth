@@ -1,26 +1,26 @@
-From bda725141c79f64d79391f7bb8d9a86940a78c17 Mon Sep 17 00:00:00 2001
+From ad795acbc493796b31b827ccc8eb43743d3ef7bb Mon Sep 17 00:00:00 2001
 From: Bharatesha Gouda M Patil <bgoudampatil.ext@libertyglobal.com>
 Date: Fri, 11 Dec 2026 10:04:55 +0000
-Subject: [PATCH] device: Allow pairing with an already paired device
+Subject: [PATCH] device: Allow pairing with an already paired LE device
 
 pair_device() returns the AlreadyExists error when the device is
-already bonded, so the remote cannot be paired again.
+already bonded, so a remote that lost its keys cannot be paired again.
 
-When the LE state of the device is paired, remove its stored pairing
-first with the new btd_adapter_remove_device1() and device_remove1().
-They cancel the pending bonding and drop the stored keys, but keep the
-device object, and pairing then continues. The AlreadyExists return is
-removed. A device that is not paired over LE is marked as not
-temporary, as before.
+For a device that is paired over LE and does not support BR/EDR,
+remove its stored pairing first with the new
+btd_adapter_remove_device1() and device_remove1(). They cancel the
+pending bonding and drop the stored keys, but keep the device object,
+and pairing then continues. Devices that support BR/EDR are not
+changed: they still get the AlreadyExists error.
 
 Upstream-Status: Pending
 Signed-off-by: Bharatesha Gouda M Patil <bgoudampatil.ext@libertyglobal.com>
 ---
  src/adapter.c | 29 +++++++++++++++++++++++++
  src/adapter.h |  2 ++
- src/device.c  | 60 ++++++++++++++++++++++++++++++++++++++++++++++-----
+ src/device.c  | 59 ++++++++++++++++++++++++++++++++++++++++++++++++---
  src/device.h  |  1 +
- 4 files changed, 87 insertions(+), 5 deletions(-)
+ 4 files changed, 88 insertions(+), 3 deletions(-)
 
 diff --git a/src/adapter.c b/src/adapter.c
 index d391570..0f5d608 100644
@@ -76,7 +76,7 @@ index 8dfbe76..4d84758 100644
  					const bdaddr_t *addr,
  					uint8_t addr_type);
 diff --git a/src/device.c b/src/device.c
-index 42153ea..0b14e28 100644
+index 42153ea..a1f0a25 100644
 --- a/src/device.c
 +++ b/src/device.c
 @@ -3150,6 +3150,48 @@ static void bonding_request_free(struct bonding_req *bonding)
@@ -140,7 +140,7 @@ index 42153ea..0b14e28 100644
  	if (device->bonding || device->connect)
  		return btd_error_in_progress(msg);
  
-+	if (device->le_state.paired) {
++	if (device->le_state.paired && !device->bredr) {
 +		device->disable_auto_connect = TRUE;
 +		device_set_auto_connect(device, FALSE);
 +		device->le_state.svc_resolved = 0;
@@ -156,16 +156,15 @@ index 42153ea..0b14e28 100644
  	/* Only use this selection algorithms when device is combo
  	 * chip. Ohterwise, it will use the wrong bearer to establish
  	 * a connection if the device is already paired, which will
-@@ -3204,9 +3257,6 @@ static DBusMessage *pair_device(DBusConnection *conn, DBusMessage *msg,
+@@ -3204,7 +3257,7 @@ static DBusMessage *pair_device(DBusConnection *conn, DBusMessage *msg,
               }
          }
  
 -	if (state->bonded)
--		return btd_error_already_exists(msg);
--
- 	sender = dbus_message_get_sender(msg);
++	if (device->bredr && state->bonded)
+ 		return btd_error_already_exists(msg);
  
- 	agent = agent_get(sender);
+ 	sender = dbus_message_get_sender(msg);
 diff --git a/src/device.h b/src/device.h
 index 910b971..f87b0d4 100644
 --- a/src/device.h
